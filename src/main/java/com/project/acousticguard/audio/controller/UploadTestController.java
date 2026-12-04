@@ -1,28 +1,45 @@
 package com.project.acousticguard.audio.controller;
 
+import com.project.acousticguard.audio.dto.AudioFeatures;
+import com.project.acousticguard.audio.dto.SingleTrackAnalysisDto;
+import com.project.acousticguard.audio.service.AudioPreprocessingService;
+import com.project.acousticguard.audio.service.FeatureExtractionService;
 import com.project.acousticguard.audio.service.FileStorageService;
+import com.project.acousticguard.audio.service.YoutubeAudioService;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.File;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/audio")
+@CrossOrigin(origins = "http://localhost:5173")
 public class UploadTestController {
 
     private final FileStorageService storageService;
+    private final AudioPreprocessingService preprocessingService;
+    private final YoutubeAudioService youtubeAudioService;
+    private final FeatureExtractionService extractionService;
 
-    // Constructor Injection (Best practice in Spring Boot)
-    public UploadTestController(FileStorageService storageService) {
+    public UploadTestController(FileStorageService storageService,
+                                AudioPreprocessingService preprocessingService,
+                                YoutubeAudioService youtubeAudioService,
+                                FeatureExtractionService extractionService) {
         this.storageService = storageService;
+        this.preprocessingService = preprocessingService;
+        this.youtubeAudioService = youtubeAudioService;
+        this.extractionService = extractionService;
     }
 
-    @PostMapping("/upload")
+    @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<?> uploadTwoSongs(
-            @RequestParam("original") MultipartFile originalSong,
-            @RequestParam("suspect") MultipartFile suspectSong) {
+            @RequestPart("original") MultipartFile originalSong,
+            @RequestPart("suspect") MultipartFile suspectSong) {
         try {
             Path origPath = storageService.saveFile(originalSong);
             Path suspectPath = storageService.saveFile(suspectSong);
@@ -37,5 +54,56 @@ public class UploadTestController {
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         }
+    }
+
+    @PostMapping(value = "/analyze", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<SingleTrackAnalysisDto> analyzeSingleTrack(
+            @RequestPart(value = "file", required = false) MultipartFile file,
+            @RequestParam(value = "url", required = false) String youtubeUrl) throws Exception {
+
+        File wav = null;
+        try {
+            String trackName;
+            if (file != null && !file.isEmpty()) {
+                wav = preprocessingService.convertToStandardWav(file);
+                trackName = file.getOriginalFilename();
+            } else if (youtubeUrl != null && !youtubeUrl.isBlank()) {
+                wav = youtubeAudioService.downloadAndConvertToWav(youtubeUrl);
+                trackName = "YouTube (" + extractVideoId(youtubeUrl) + ")";
+            } else {
+                throw new IllegalArgumentException("Provide either an audio file or a YouTube URL.");
+            }
+
+            AudioFeatures features = extractionService.extractFeatures(wav);
+
+            String[] notes = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+            Map<String, Double> chromaMap = new LinkedHashMap<>();
+            double[] chroma = features.avgChromaVector();
+            for (int i = 0; i < 12; i++) {
+                chromaMap.put(notes[i], Math.round(chroma[i] * 1000.0) / 10.0);
+            }
+
+            return ResponseEntity.ok(new SingleTrackAnalysisDto(
+                    trackName,
+                    features.detectedKey(),
+                    features.bpm(),
+                    features.midiNotes().size(),
+                    features.noteNamesPreview(),
+                    chromaMap
+            ));
+        } finally {
+            if (wav != null) wav.delete();
+        }
+    }
+
+    private String extractVideoId(String url) {
+        if (url.contains("v=")) {
+            String part = url.substring(url.indexOf("v=") + 2);
+            return part.contains("&") ? part.substring(0, part.indexOf("&")) : part;
+        } else if (url.contains("youtu.be/")) {
+            String part = url.substring(url.indexOf("youtu.be/") + 9);
+            return part.contains("?") ? part.substring(0, part.indexOf("?")) : part;
+        }
+        return url;
     }
 }

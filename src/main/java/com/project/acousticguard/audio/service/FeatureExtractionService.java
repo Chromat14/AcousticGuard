@@ -50,7 +50,7 @@ public class FeatureExtractionService {
         // 2. Beat / BPM Detection
         OnsetHandler onsetHandler = (time, salience) -> beatTimestamps.add(time);
         dispatcher.addAudioProcessor(new PercussionOnsetDetector(
-                sampleRate, bufferSize, onsetHandler, 8, 2));
+                sampleRate, bufferSize, onsetHandler, 45, 3));
 
         // 3. 13-Band MFCC (Timbre Fingerprint)
         MFCC mfcc = new MFCC(bufferSize, sampleRate, 13, 40, 133.33f, 8000f);
