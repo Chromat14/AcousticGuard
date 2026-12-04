@@ -8,6 +8,10 @@ public record ComparisonReport(
         double timbreSimilarityPercent,
         double originalBpm,
         double suspectBpm,
+        String originalKey,
+        String suspectKey,
+        List<String> originalNotesPreview,
+        List<String> suspectNotesPreview,
         String verdict,
         String aiSummary,
         List<MatchedSegment> matchedSegments

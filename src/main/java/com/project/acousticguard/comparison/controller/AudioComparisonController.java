@@ -9,6 +9,7 @@ import com.project.acousticguard.comparison.entity.ComparisonHistory;
 import com.project.acousticguard.comparison.repository.ComparisonHistoryRepository;
 import com.project.acousticguard.comparison.service.AiExplanationService;
 import com.project.acousticguard.comparison.service.SimilarityEngineService;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -43,10 +44,10 @@ public class AudioComparisonController {
         this.historyRepository = historyRepository;
     }
 
-    @PostMapping("/compare")
+    @PostMapping(value = "/compare", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ComparisonReport> compareSongs(
-            @RequestParam(value = "original", required = false) MultipartFile originalFile,
-            @RequestParam(value = "suspect", required = false) MultipartFile suspectFile,
+            @RequestPart(value = "original", required = false) MultipartFile originalFile,
+            @RequestPart(value = "suspect", required = false) MultipartFile suspectFile,
             @RequestParam(value = "originalUrl", required = false) String originalUrl,
             @RequestParam(value = "suspectUrl", required = false) String suspectUrl) throws Exception {
 
@@ -107,6 +108,10 @@ public class AudioComparisonController {
                     rawReport.timbreSimilarityPercent(),
                     rawReport.originalBpm(),
                     rawReport.suspectBpm(),
+                    rawReport.originalKey(),
+                    rawReport.suspectKey(),
+                    rawReport.originalNotesPreview(),
+                    rawReport.suspectNotesPreview(),
                     rawReport.verdict(),
                     summary,
                     rawReport.matchedSegments()

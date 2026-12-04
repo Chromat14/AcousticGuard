@@ -12,12 +12,17 @@ import java.util.List;
 public class SimilarityEngineService {
 
     private static final int WINDOW_FRAMES = 215; // ~5 seconds
-    private static final int STEP_FRAMES = 43;    // ~1 second slide
+    private static final int STEP_FRAMES = 86;    // ~2 second slide (reduces redundant overlapping slices)
 
     public ComparisonReport compareTracks(AudioFeatures orig, AudioFeatures suspect) {
         List<Integer> origIntervals = toNoteIntervals(orig.midiNotes());
         List<Integer> suspectIntervals = toNoteIntervals(suspect.midiNotes());
-        double melodyScore = calculateDtwSimilarity(origIntervals, suspectIntervals);
+
+        double yinMelodyScore = calculateDtwSimilarity(origIntervals, suspectIntervals);
+        double chromaHarmonyScore = calculateChromaSimilarity(orig.avgChromaVector(), suspect.avgChromaVector());
+
+        // Hybrid score: blends monophonic melody contour (60%) + polyphonic chord/chroma profile (40%)
+        double melodyScore = (yinMelodyScore * 0.6) + (chromaHarmonyScore * 0.4);
 
         List<MatchedSegment> sampledSegments = findSampledSegments(
                 orig.mfccFrames(), suspect.mfccFrames());
@@ -39,11 +44,14 @@ public class SimilarityEngineService {
                 round(overallTimbreScore),
                 orig.bpm(),
                 suspect.bpm(),
+                orig.detectedKey(),
+                suspect.detectedKey(),
+                orig.noteNamesPreview(),
+                suspect.noteNamesPreview(),
                 verdict,
                 "",
                 finalSegments
         );
-
     }
 
     private List<Integer> toNoteIntervals(List<Integer> notes) {
@@ -75,27 +83,45 @@ public class SimilarityEngineService {
         return Math.max(0.0, 100.0 - (normalizedDistance * 15.0));
     }
 
+    private double calculateChromaSimilarity(double[] chromaA, double[] chromaB) {
+        if (chromaA == null || chromaB == null || chromaA.length < 12 || chromaB.length < 12) return 0.0;
+        double dot = 0.0, normA = 0.0, normB = 0.0;
+        for (int i = 0; i < 12; i++) {
+            dot += chromaA[i] * chromaB[i];
+            normA += chromaA[i] * chromaA[i];
+            normB += chromaB[i] * chromaB[i];
+        }
+        double sim = (normA == 0 || normB == 0) ? 0.0 : dot / (Math.sqrt(normA) * Math.sqrt(normB));
+        return Math.max(0.0, sim * 100.0);
+    }
+
     private List<MatchedSegment> findSampledSegments(List<float[]> origFrames, List<float[]> suspectFrames) {
         List<MatchedSegment> matches = new ArrayList<>();
         if (origFrames.size() < WINDOW_FRAMES || suspectFrames.size() < WINDOW_FRAMES) return matches;
 
         for (int sIdx = 0; sIdx <= suspectFrames.size() - WINDOW_FRAMES; sIdx += STEP_FRAMES) {
-            float[] suspectChunkAvg = averageMfccWindow(suspectFrames, sIdx, WINDOW_FRAMES);
+            float[] suspectChunkFeatures = extractWindowMfccStats(suspectFrames, sIdx, WINDOW_FRAMES);
+            double bestSim = 0.0;
+            int bestOrigIdx = -1;
 
             for (int oIdx = 0; oIdx <= origFrames.size() - WINDOW_FRAMES; oIdx += STEP_FRAMES) {
-                float[] origChunkAvg = averageMfccWindow(origFrames, oIdx, WINDOW_FRAMES);
-                double sim = cosineSimilarity(origChunkAvg, suspectChunkAvg) * 100.0;
-
-                // Tightened threshold (98.8%) so only genuinely identical audio slices trigger a match
-                if (sim >= 98.8) {
-                    double origStartSec = round(oIdx / 43.06);
-                    double suspectStartSec = round(sIdx / 43.06);
-                    matches.add(new MatchedSegment(
-                            origStartSec, origStartSec + 5.0,
-                            suspectStartSec, suspectStartSec + 5.0,
-                            round(sim)
-                    ));
+                float[] origChunkFeatures = extractWindowMfccStats(origFrames, oIdx, WINDOW_FRAMES);
+                double sim = cosineSimilarity(origChunkFeatures, suspectChunkFeatures) * 100.0;
+                if (sim > bestSim) {
+                    bestSim = sim;
+                    bestOrigIdx = oIdx;
                 }
+            }
+
+            // Record only the single strongest match per suspect window if above 98.5%
+            if (bestSim >= 98.5 && bestOrigIdx != -1) {
+                double origStartSec = round(bestOrigIdx / 43.06);
+                double suspectStartSec = round(sIdx / 43.06);
+                matches.add(new MatchedSegment(
+                        origStartSec, origStartSec + 5.0,
+                        suspectStartSec, suspectStartSec + 5.0,
+                        round(bestSim)
+                ));
             }
         }
         return matches;
@@ -103,28 +129,46 @@ public class SimilarityEngineService {
 
     private double calculateGlobalTimbreSimilarity(List<float[]> orig, List<float[]> suspect) {
         if (orig.isEmpty() || suspect.isEmpty()) return 0.0;
-        float[] avgOrig = averageMfccWindow(orig, 0, orig.size());
-        float[] avgSuspect = averageMfccWindow(suspect, 0, suspect.size());
-        return Math.max(0.0, cosineSimilarity(avgOrig, avgSuspect) * 100.0);
+        float[] statsOrig = extractWindowMfccStats(orig, 0, orig.size());
+        float[] statsSuspect = extractWindowMfccStats(suspect, 0, suspect.size());
+        return Math.max(0.0, cosineSimilarity(statsOrig, statsSuspect) * 100.0);
     }
 
-    private float[] averageMfccWindow(List<float[]> frames, int start, int length) {
-        int dims = frames.get(0).length;
-        float[] avg = new float[dims];
+    // 24-dim texture vector: [Mean of MFCC 1..12, StdDev of MFCC 1..12] (drops MFCC[0] loudness)
+    private float[] extractWindowMfccStats(List<float[]> frames, int start, int length) {
+        int bands = 12;
+        float[] features = new float[bands * 2];
+
         for (int i = start; i < start + length; i++) {
             float[] frame = frames.get(i);
-            for (int d = 0; d < dims; d++) avg[d] += frame[d];
+            for (int b = 0; b < bands; b++) {
+                features[b] += frame[b + 1];
+            }
         }
-        for (int d = 0; d < dims; d++) avg[d] /= length;
-        return avg;
+        for (int b = 0; b < bands; b++) {
+            features[b] /= length;
+        }
+
+        for (int i = start; i < start + length; i++) {
+            float[] frame = frames.get(i);
+            for (int b = 0; b < bands; b++) {
+                float diff = frame[b + 1] - features[b];
+                features[bands + b] += diff * diff;
+            }
+        }
+        for (int b = 0; b < bands; b++) {
+            features[bands + b] = (float) Math.sqrt(features[bands + b] / length);
+        }
+
+        return features;
     }
 
     private double cosineSimilarity(float[] vecA, float[] vecB) {
         double dot = 0.0, normA = 0.0, normB = 0.0;
         for (int i = 0; i < vecA.length; i++) {
             dot += vecA[i] * vecB[i];
-            normA += Math.pow(vecA[i], 2);
-            normB += Math.pow(vecB[i], 2);
+            normA += vecA[i] * vecA[i];
+            normB += vecB[i] * vecB[i];
         }
         return (normA == 0 || normB == 0) ? 0.0 : dot / (Math.sqrt(normA) * Math.sqrt(normB));
     }
