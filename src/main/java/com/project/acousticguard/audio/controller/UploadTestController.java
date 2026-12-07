@@ -2,6 +2,8 @@ package com.project.acousticguard.audio.controller;
 
 import com.project.acousticguard.audio.dto.AudioFeatures;
 import com.project.acousticguard.audio.dto.SingleTrackAnalysisDto;
+import com.project.acousticguard.audio.entity.SingleTrackHistory;
+import com.project.acousticguard.audio.repository.SingleTrackHistoryRepository;
 import com.project.acousticguard.audio.service.AudioPreprocessingService;
 import com.project.acousticguard.audio.service.FeatureExtractionService;
 import com.project.acousticguard.audio.service.FileStorageService;
@@ -14,6 +16,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.File;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -25,15 +28,18 @@ public class UploadTestController {
     private final AudioPreprocessingService preprocessingService;
     private final YoutubeAudioService youtubeAudioService;
     private final FeatureExtractionService extractionService;
+    private final SingleTrackHistoryRepository singleHistoryRepository;
 
     public UploadTestController(FileStorageService storageService,
                                 AudioPreprocessingService preprocessingService,
                                 YoutubeAudioService youtubeAudioService,
-                                FeatureExtractionService extractionService) {
+                                FeatureExtractionService extractionService,
+                                SingleTrackHistoryRepository singleHistoryRepository) {
         this.storageService = storageService;
         this.preprocessingService = preprocessingService;
         this.youtubeAudioService = youtubeAudioService;
         this.extractionService = extractionService;
+        this.singleHistoryRepository = singleHistoryRepository;
     }
 
     @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -83,6 +89,15 @@ public class UploadTestController {
                 chromaMap.put(notes[i], Math.round(chroma[i] * 1000.0) / 10.0);
             }
 
+            // Persist single-track analysis to PostgreSQL
+            singleHistoryRepository.save(new SingleTrackHistory(
+                    trackName,
+                    features.detectedKey(),
+                    features.bpm(),
+                    features.midiNotes().size(),
+                    String.join(", ", features.noteNamesPreview())
+            ));
+
             return ResponseEntity.ok(new SingleTrackAnalysisDto(
                     trackName,
                     features.detectedKey(),
@@ -94,6 +109,11 @@ public class UploadTestController {
         } finally {
             if (wav != null) wav.delete();
         }
+    }
+
+    @GetMapping("/analyze/history")
+    public ResponseEntity<List<SingleTrackHistory>> getSingleAnalysisHistory() {
+        return ResponseEntity.ok(singleHistoryRepository.findAllByOrderByAnalyzedAtDesc());
     }
 
     private String extractVideoId(String url) {
