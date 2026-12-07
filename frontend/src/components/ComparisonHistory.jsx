@@ -13,17 +13,18 @@ const COLUMNS = [
 function cleanFileName(value) {
   if (!value) return "—";
   // Removes a UUID (with or without hyphens) when it prefixes a filename.
-  return String(value)
-    .replace(/^uuid[_-]/i, "")
-    .replace(/^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}[_-]/i, "");
+  return String(value).replace(
+      /^(?:uuid_)?(?:[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}[_-])?/i,
+      ""
+  );
 }
 
 function formatDate(value) {
   if (!value) return "—";
   const date = new Date(value);
   return Number.isNaN(date.getTime())
-    ? String(value)
-    : date.toLocaleString(undefined, {
+      ? String(value)
+      : date.toLocaleString(undefined, {
         year: "numeric", month: "short", day: "2-digit",
         hour: "2-digit", minute: "2-digit",
       });
@@ -60,72 +61,67 @@ function HistoryRow({ row }) {
   };
 
   return (
-    <tr>
-      {COLUMNS.map(([key]) => (
-        <td key={key} className={key.toLowerCase().includes("filename") ? "filename-cell" : ""}>
-          {displayCell(key, row[key])}
+      <tr>
+        {COLUMNS.map(([key]) => (
+            <td key={key} className={key.toLowerCase().includes("filename") ? "filename-cell" : ""}>
+              {displayCell(key, row[key])}
+            </td>
+        ))}
+        <td className="history-action-cell">
+          <button className="row-pdf-button" type="button" onClick={handleDownload} disabled={downloading || row.id == null}>
+            {downloading ? "…" : "PDF"}
+          </button>
+          {feedback && <span className="row-feedback">{feedback}</span>}
         </td>
-      ))}
-      <td className="history-action-cell">
-        <button className="row-pdf-button" type="button" onClick={handleDownload} disabled={downloading || row.id == null}>
-          {downloading ? "…" : "PDF"}
-        </button>
-        {feedback && <span className="row-feedback">{feedback}</span>}
-      </td>
-    </tr>
+      </tr>
   );
 }
 
 export default function ComparisonHistory({ history, loading, error, syncedAt, onRefresh }) {
   return (
-    <section className="history-panel">
-      <div className="section-heading">
-        <div>
-          <h2>Comparison history</h2>
+      <section className="history-panel" id="activity">
+        <div className="section-heading">
+          <div>
+            <h2>Comparison history</h2>
+          </div>
+          <button className="refresh-button" type="button" onClick={onRefresh} disabled={loading}>
+            ↻ {loading ? "SYNCING…" : "REFRESH"}
+          </button>
         </div>
-        <button className="refresh-button" type="button" onClick={onRefresh} disabled={loading}>
-          ↻ {loading ? "SYNCING…" : "REFRESH"}
-        </button>
-      </div>
 
-      <div className="sync-line" role="status">
-        <span className={`sync-dot ${error ? "sync-error" : loading ? "sync-pending" : "sync-ok"}`} />
-        {loading
-          ? "Syncing with database…"
-          : error
-            ? `Sync issue: ${error}`
-            : syncedAt
-              ? `Synced successfully · ${syncedAt.toLocaleTimeString()}`
-              : "Waiting for first database sync"}
-      </div>
-
-      {history.length > 0 ? (
-        <div className="table-scroll">
-          <table className="history-table">
-            <thead>
-              <tr>
-                {COLUMNS.map(([key, label]) => <th key={key}>{label}</th>)}
-                <th>Certificate</th>
-              </tr>
-            </thead>
-            <tbody>
-              {history.map((row, index) => (
-                <HistoryRow key={row.id ?? index} row={row} />
-              ))}
-            </tbody>
-          </table>
+        <div className="sync-line" role="status">
+          <span className={`sync-dot ${error ? "sync-error" : loading ? "sync-pending" : "sync-ok"}`} />
+          {loading
+              ? "Syncing with database…"
+              : error
+                  ? "Comparison history is temporarily unavailable."
+                  : `Showing ${history.length} saved ${history.length === 1 ? "record" : "records"}`}
         </div>
-      ) : (
-        <div className="history-empty">
-          <span className="history-empty-icon">≋</span>
-          <strong>{loading ? "Loading comparison history…" : "No comparisons recorded yet"}</strong>
-          <span>{error ? "The history could not be retrieved from the backend." : "Saved analysis records will appear here."}</span>
-        </div>
-      )}
 
-      <div className="history-footnote">
-        {history.length} {history.length === 1 ? "record" : "records"} · Source: Spring Boot / PostgreSQL
-      </div>
-    </section>
+        {history.length > 0 ? (
+            <div className="table-scroll">
+              <table className="history-table">
+                <thead>
+                <tr>
+                  {COLUMNS.map(([key, label]) => <th key={key}>{label}</th>)}
+                  <th>Certificate</th>
+                </tr>
+                </thead>
+                <tbody>
+                {history.map((row, index) => (
+                    <HistoryRow key={row.id ?? index} row={row} />
+                ))}
+                </tbody>
+              </table>
+            </div>
+        ) : (
+            <div className="history-empty">
+              <span className="history-empty-icon">≋</span>
+              <strong>{loading ? "Loading comparison history…" : "No comparisons recorded yet"}</strong>
+              <span>{error ? "Please try refreshing in a moment." : "Your completed comparisons will appear here."}</span>
+            </div>
+        )}
+
+      </section>
   );
 }

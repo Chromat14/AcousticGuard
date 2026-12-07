@@ -9,7 +9,7 @@ export function useWaveSurfer() {
   const suspectWsRef = useRef(null);
   const originalRegionsRef = useRef(null);
   const suspectRegionsRef = useRef(null);
-  const objectUrlsRef = useRef([]);
+  const objectUrlsRef = useRef({ original: null, suspect: null });
 
   useEffect(() => {
     originalRegionsRef.current = RegionsPlugin.create();
@@ -17,6 +17,7 @@ export function useWaveSurfer() {
 
     originalWsRef.current = WaveSurfer.create({
       container: originalWaveRef.current,
+      autoResize: true,
       waveColor: "#68736e",
       progressColor: "#c8f542",
       cursorColor: "#ffffff",
@@ -30,6 +31,7 @@ export function useWaveSurfer() {
 
     suspectWsRef.current = WaveSurfer.create({
       container: suspectWaveRef.current,
+      autoResize: true,
       waveColor: "#68736e",
       progressColor: "#ef4444",
       cursorColor: "#ffffff",
@@ -44,14 +46,15 @@ export function useWaveSurfer() {
     return () => {
       originalWsRef.current?.destroy();
       suspectWsRef.current?.destroy();
-      objectUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
-      objectUrlsRef.current = [];
+      Object.values(objectUrlsRef.current).forEach((url) => { if (url) URL.revokeObjectURL(url); });
+      objectUrlsRef.current = { original: null, suspect: null };
     };
   }, []);
 
   const loadTrack = useCallback((file, type) => {
     const url = URL.createObjectURL(file);
-    objectUrlsRef.current.push(url);
+    if (objectUrlsRef.current[type]) URL.revokeObjectURL(objectUrlsRef.current[type]);
+    objectUrlsRef.current[type] = url;
     if (type === "original") {
       originalRegionsRef.current?.clearRegions();
       originalWsRef.current?.load(url);
@@ -64,6 +67,13 @@ export function useWaveSurfer() {
   const togglePlayback = useCallback((type) => {
     if (type === "original") originalWsRef.current?.playPause();
     else suspectWsRef.current?.playPause();
+  }, []);
+
+  const seekTo = useCallback((type, seconds) => {
+    const player = type === "original" ? originalWsRef.current : suspectWsRef.current;
+    if (!player || !Number.isFinite(seconds)) return;
+    player.setTime(Math.max(0, seconds));
+    player.play();
   }, []);
 
   const clearMatchedRegions = useCallback(() => {
@@ -104,6 +114,7 @@ export function useWaveSurfer() {
     suspectWaveRef,
     loadTrack,
     togglePlayback,
+    seekTo,
     clearMatchedRegions,
     addMatchedSegments,
   };
