@@ -1,114 +1,103 @@
 # AcousticGuard — Automated Music Similarity, Sampling & Plagiarism Detection System
 
 > **Developer Profile:** Final-year CS/IT student & Java Backend Intern (Lalitpur, Nepal).  
-> **Architecture Rule:** 100% Pure Java (`Spring Boot 4.1.3`) Package-by-Feature backend + Modular React (Vite) frontend. Do **NOT** add Python microservices or Docker unless explicitly requested.
+> **Status:** Backend **100% Feature-Complete & Verified**. 100% Pure Java (`Spring Boot 4.1.3`) Package-by-Feature architecture + Modular React (Vite) Chordify-inspired studio frontend.
 
 ---
 
-## 1. Tech Stack & Environment
-- **Backend:** Java 17+, Spring Boot `4.1.3` (`webmvc`, `validation`, `data-jpa`, `RestClient`), OpenAPI/Swagger (`springdoc-openapi-starter-webmvc-ui:2.8.5`)
+## 1. Complete Tech Stack & Environment
+- **Backend:** Java 17+, Spring Boot `4.1.3` (`webmvc`, `validation`, `data-jpa`, `security`, `RestClient`), OpenAPI/Swagger (`springdoc-openapi-starter-webmvc-ui:2.8.5`)
+- **Authentication:** Stateless Spring Security + JJWT `0.12.6` (`BCrypt` password hashing, 7-day Bearer JWT tokens, Chordify-style open public tools + member-protected Artist Vault)
 - **Audio & DSP:**
-    - **TarsosDSP `2.5`** (`be.tarsos.dsp:core` & `jvm` via `https://0110.be`) — YIN Pitch, PercussionOnsetDetector (debounced BPM), 13-band MFCC, and 12-Bin FFT Chromagram
-    - **JAVE2 `3.5.0`** (`ws.schild:jave-all-deps`) — Normalizes `.mp3`, `.wav`, `.m4a`, `.aac`, `.mp4` to Mono 44.1kHz 16-bit PCM WAV
-    - **YouTube Audio Extractor:** `tools/yt-dlp.exe` invoked via `ProcessBuilder` with strict 11-char ID regex sanitization (git-ignored)
+  - **TarsosDSP `2.5`** (`be.tarsos.dsp:core` & `jvm` via `https://0110.be`) — YIN Pitch Detection, `PercussionOnsetDetector(45, 3)` debounced BPM, 13-band MFCC (`1..12` loudness-invariant), and 12-Bin FFT Chromagram (`65.41–1046.5 Hz`)
+  - **JAVE2 `3.5.0`** (`ws.schild:jave-all-deps`) — Normalizes `.mp3`, `.wav`, `.m4a`, `.aac`, and `.mp4` videos to Mono 44.1kHz 16-bit PCM WAV
+  - **YouTube Audio Extractor:** `tools/yt-dlp.exe` invoked via `ProcessBuilder` with strict 11-char ID regex sanitization (git-ignored)
 - **PDF & AI:** OpenPDF `2.0.3` (`com.github.librepdf:openpdf`) + Gemini REST API (`gemini-2.5-flash`) with offline fallback
-- **Database:** PostgreSQL (`acousticguard_db` on `localhost:5432`)
-- **Profiles & Secrets:** `application.properties` activates/uses `${DB_PASSWORD}` & `${GEMINI_API_KEY}`; real local credentials live in git-ignored `application-local.properties` (`-Dspring.profiles.active=local`).
-- **Frontend:** React + Vite (`http://localhost:5173`), `wavesurfer.js` (`RegionsPlugin`), dark studio theme (`#0f110c` / `#161813`, `#c8f542` lime accent, `#ef4444` coral red).
+- **Database:** PostgreSQL (`acousticguard_db` on `localhost:5432`) with 4 auto-managed tables: `app_users`, `comparison_history`, `single_track_history`, `protected_tracks`
+- **Profiles & Secrets:** `application.properties` uses `${DB_PASSWORD}` & `${GEMINI_API_KEY}`; real local credentials live in git-ignored `application-local.properties` (`-Dspring.profiles.active=local`).
 
 ---
 
-## 2. Current Production Folder Structure (Package-by-Feature)
+## 2. Complete Production Folder Structure (Package-by-Feature)
 ```text
 acousticguard/
 ├── pom.xml
 ├── PROJECT_CONTEXT.md
 ├── tools/yt-dlp.exe                          # Git-ignored
 ├── uploads/                                  # Git-ignored
-├── frontend/src/                             # Managed by frontend teammates/assistants
-│   ├── components/
-│   ├── hooks/
-│   ├── services/
-│   └── App.jsx
+├── frontend/
+│   ├── FRONTEND_SPEC.md
+│   └── src/                                  # Modular React + Vite + WaveSurfer.js UI
 └── src/main/
     ├── resources/
     │   ├── application.properties            # Safe Git-committed defaults
     │   └── application-local.properties      # Git-ignored real DB password & Gemini API key
     └── java/com/project/acousticguard/
         ├── AcousticguardApplication.java
+        ├── auth/
+        │   ├── controller/AuthController.java # POST /register, POST /login
+        │   ├── entity/AppUser.java            # Table `app_users`
+        │   ├── repository/AppUserRepository.java
+        │   └── security/
+        │       ├── JwtAuthFilter.java
+        │       ├── JwtService.java
+        │       └── SecurityConfig.java        # Open public studio + JWT-protected Artist Vault
         ├── audio/
-        │   ├── controller/UploadTestController.java
-        │   ├── dto/AudioFeatures.java        # record(midiNotes, noteNamesPreview, detectedKey, bpm, mfccFrames, avgChromaVector)
+        │   ├── controller/UploadTestController.java # POST /upload, POST /analyze, GET /analyze/history
+        │   ├── dto/
+        │   │   ├── AudioFeatures.java
+        │   │   └── SingleTrackAnalysisDto.java
+        │   ├── entity/SingleTrackHistory.java # Table `single_track_history`
+        │   ├── repository/SingleTrackHistoryRepository.java
         │   └── service/
         │       ├── AudioPreprocessingService.java
-        │       ├── FeatureExtractionService.java # YIN + Debounced BPM + MFCC + 12-Bin FFT Chromagram (65.41–1046.5 Hz)
+        │       ├── FeatureExtractionService.java
         │       ├── FileStorageService.java
         │       └── YoutubeAudioService.java
         ├── catalog/
-        │   ├── controller/CatalogController.java # POST /register, GET /, POST /scan
+        │   ├── controller/CatalogController.java # POST /register (JWT), GET /, POST /scan
         │   ├── dto/CatalogMatchDto.java
-        │   ├── entity/ProtectedTrack.java    # Table `protected_tracks` (stores serialized MIDI notes & avg MFCC)
+        │   ├── entity/ProtectedTrack.java     # Table `protected_tracks`
         │   ├── repository/ProtectedTrackRepository.java
         │   └── service/CatalogService.java
         ├── common/
         │   ├── exception/GlobalExceptionHandler.java
-        │   └── util/NoteConverter.java       # Hz->MIDI, note names, hybrid key detection via Pearson Krumhansl-Schmuckler
+        │   └── util/NoteConverter.java        # Hybrid YIN + Chroma Pearson Krumhansl-Schmuckler key detection
         ├── comparison/
-        │   ├── controller/AudioComparisonController.java # POST /compare (files or YouTube URLs), GET /history
+        │   ├── controller/AudioComparisonController.java # POST /compare, GET /history
         │   ├── dto/
         │   │   ├── ComparisonReport.java
         │   │   └── MatchedSegment.java
-        │   ├── entity/ComparisonHistory.java # Table `comparison_history` (includes `aiSummary` TEXT column)
+        │   ├── entity/ComparisonHistory.java  # Table `comparison_history`
         │   ├── repository/ComparisonHistoryRepository.java
         │   └── service/
         │       ├── AiExplanationService.java
-        │       └── SimilarityEngineService.java # 60% YIN Interval DTW + 40% Chroma; 24-dim MFCC[1..12] Mean+StdDev
+        │       └── SimilarityEngineService.java # 60% YIN DTW + 40% Chroma; 24-dim MFCC[1..12] Mean+StdDev
         └── report/
             ├── controller/ReportExportController.java # GET /api/v1/audio/history/{id}/pdf
-            └── service/PdfReportService.java # OpenPDF 3-section certificate generator
+            └── service/PdfReportService.java  # 3-section OpenPDF Similarity Certificate
 ```
 
 ---
 
-## 3. Active REST API Contracts
-
-### A. 1-to-1 Track Comparison
-- `POST http://localhost:8080/api/v1/audio/compare` (`multipart/form-data`)
-- Accepts `original` & `suspect` (`MultipartFile`) **OR** `originalUrl` & `suspectUrl` (`String` YouTube URLs).
-- **Response (`200 OK`):**
-```json
-{
-  "reportId": 9,
-  "melodySimilarityPercent": 40.0,
-  "timbreSimilarityPercent": 97.76,
-  "originalBpm": 140.0,
-  "suspectBpm": 86.0,
-  "originalKey": "F Major",
-  "suspectKey": "A Minor",
-  "originalNotesPreview": ["C#8", "F#6", "F2", "E2"],
-  "suspectNotesPreview": ["C3", "E3", "G2", "E2"],
-  "verdict": "AUDIO_SAMPLED",
-  "aiSummary": "Acoustic analysis classified this pair as AUDIO SAMPLED...",
-  "matchedSegments": [
-    { "origStartSec": 11.98, "origEndSec": 16.98, "suspectStartSec": 0.0, "suspectEndSec": 5.0, "confidenceScore": 98.83 }
-  ]
-}
-```
-
-### B. History & PDF Certificate
-- `GET http://localhost:8080/api/v1/audio/history` -> List of `ComparisonHistory` records.
-- `GET http://localhost:8080/api/v1/audio/history/{id}/pdf` -> Binary PDF download (`AcousticGuard_Report_{id}.pdf`).
-
-### C. 1-to-Many Protected Reference Catalog
-- `POST http://localhost:8080/api/v1/catalog/register` (`multipart/form-data`: `title`, `artist`, `file`) -> Registers song & pre-computed fingerprint into `protected_tracks`.
-- `GET http://localhost:8080/api/v1/catalog` -> Lists all registered protected tracks.
-- `POST http://localhost:8080/api/v1/catalog/scan` (`multipart/form-data`: `suspect`) -> Scans 1 track against entire catalog and returns Top 5 `CatalogMatchDto` rankings.
+## 3. Complete REST API Endpoints (`http://localhost:8080/api/v1`)
+- **Auth (`auth/`):**
+  - `POST /auth/register` (`{ "email", "password", "name" }`) -> `{ "token", "email", "name" }`
+  - `POST /auth/login` (`{ "email", "password" }`) -> `{ "token", "email", "name" }`
+- **Single-Track Inspector (`audio/` — Open):**
+  - `POST /audio/analyze` (`multipart/form-data`: `file` OR `url`) -> `SingleTrackAnalysisDto` (persists to `single_track_history`)
+  - `GET /audio/analyze/history` -> `List<SingleTrackHistory>`
+- **1-to-1 Comparator (`comparison/` — Open):**
+  - `POST /audio/compare` (`multipart/form-data`: `original`/`suspect` files OR `originalUrl`/`suspectUrl`) -> `ComparisonReport` (persists to `comparison_history`)
+  - `GET /audio/history` -> `List<ComparisonHistory>`
+  - `GET /audio/history/{id}/pdf` -> Binary PDF download (`AcousticGuard_Report_{id}.pdf`)
+- **Protected Reference Catalog (`catalog/`):**
+  - `GET /catalog` (Open) -> `List<ProtectedTrack>`
+  - `POST /catalog/scan` (Open, `multipart/form-data`: `suspect` file) -> Top 5 `List<CatalogMatchDto>`
+  - `POST /catalog/register` (**Requires `Authorization: Bearer <token>`**, `multipart/form-data`: `title`, `artist`, `file`) -> Registers song & pre-computed fingerprint into `protected_tracks`
 
 ---
 
-## 4. Exact Next Step for New Thread
-We just pushed the `catalog/` and Chromagram/Key-detection checkpoint to GitHub.
-**Immediate Next Task:** Implement the **Chordify-style `auth/` module (Spring Security + JJWT `0.12.6`)**:
-- Keep `/compare`, `/history/**`, `GET /catalog`, `/catalog/scan`, and `/swagger-ui/**` **open to guests** (Chordify-style open access).
-- Protect `POST /api/v1/catalog/register` and `DELETE /api/v1/catalog/**` behind JWT authentication (`AppUser` entity, `JwtService`, `JwtAuthFilter`, `SecurityConfig`, `AuthController` with `/register` & `/login`).
-- Update `PROJECT_CONTEXT.md` afterward so frontend assistants can add an optional **"Sign In to Register Protected Tracks"** modal.
+## 4. Remaining Deliverables
+1. Wire the **Sign Up / Log In modal** & `Authorization: Bearer <token>` header in React (`frontend/`).
+2. Compile **Final Year Defense Report / Thesis Documentation** (Architecture, UML/ER diagrams, Algorithm explanations, Screenshots) and **Viva Q&A Guide**.

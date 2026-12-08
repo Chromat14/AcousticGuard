@@ -1,10 +1,12 @@
 package com.project.acousticguard.catalog.controller;
 
+import com.project.acousticguard.auth.entity.AppUser;
 import com.project.acousticguard.catalog.dto.CatalogMatchDto;
 import com.project.acousticguard.catalog.entity.ProtectedTrack;
 import com.project.acousticguard.catalog.service.CatalogService;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -26,9 +28,10 @@ public class CatalogController {
     public ResponseEntity<?> registerProtectedTrack(
             @RequestParam("title") String title,
             @RequestParam("artist") String artist,
-            @RequestParam("file") MultipartFile audioFile) throws Exception {
+            @RequestPart("file") MultipartFile audioFile,
+            @AuthenticationPrincipal AppUser currentUser) throws Exception {
 
-        ProtectedTrack saved = catalogService.registerTrack(title, artist, audioFile);
+        ProtectedTrack saved = catalogService.registerTrack(title, artist, audioFile, currentUser);
         return ResponseEntity.ok(Map.of(
                 "message", "Track registered into Protected Catalog successfully!",
                 "trackId", saved.getId(),
@@ -43,9 +46,21 @@ public class CatalogController {
         return ResponseEntity.ok(catalogService.getAllProtectedTracks());
     }
 
+    @GetMapping("/my-vault")
+    public ResponseEntity<List<ProtectedTrack>> getMyVault(@AuthenticationPrincipal AppUser currentUser) {
+        return ResponseEntity.ok(catalogService.getUserProtectedTracks(currentUser));
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<?> deleteProtectedTrack(@PathVariable Long id,
+                                                  @AuthenticationPrincipal AppUser currentUser) {
+        catalogService.deleteTrack(id, currentUser);
+        return ResponseEntity.ok(Map.of("message", "Protected track deleted successfully."));
+    }
+
     @PostMapping(value = "/scan", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<List<CatalogMatchDto>> scanTrackAgainstCatalog(
-            @RequestParam("suspect") MultipartFile suspectFile) throws Exception {
+            @RequestPart("suspect") MultipartFile suspectFile) throws Exception {
 
         return ResponseEntity.ok(catalogService.scanAgainstCatalog(suspectFile));
     }

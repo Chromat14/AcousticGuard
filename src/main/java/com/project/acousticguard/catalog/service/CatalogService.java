@@ -3,13 +3,17 @@ package com.project.acousticguard.catalog.service;
 import com.project.acousticguard.audio.dto.AudioFeatures;
 import com.project.acousticguard.audio.service.AudioPreprocessingService;
 import com.project.acousticguard.audio.service.FeatureExtractionService;
+import com.project.acousticguard.auth.entity.AppUser;
+import com.project.acousticguard.auth.entity.Role;
 import com.project.acousticguard.catalog.dto.CatalogMatchDto;
 import com.project.acousticguard.catalog.entity.ProtectedTrack;
 import com.project.acousticguard.catalog.repository.ProtectedTrackRepository;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.File;
+import java.nio.file.Files;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -28,8 +32,8 @@ public class CatalogService {
         this.trackRepository = trackRepository;
     }
 
-    // 1. Register an original copyrighted track into the database
-    public ProtectedTrack registerTrack(String title, String artistName, MultipartFile audioFile) throws Exception {
+    // 1. Register an original copyrighted track linked to the authenticated owner
+    public ProtectedTrack registerTrack(String title, String artistName, MultipartFile audioFile, AppUser owner) throws Exception {
         File wav = null;
         try {
             wav = preprocessingService.convertToStandardWav(audioFile);
@@ -40,8 +44,8 @@ public class CatalogService {
                     .map(String::valueOf)
                     .collect(Collectors.joining(","));
 
-            float[] avgMfcc = computeAverageMfcc(features.mfccFrames());
-            String serializedMfcc = serializeFloatArray(avgMfcc);
+            float[] mfccStats = computeMfccStats(features.mfccFrames());
+            String serializedMfcc = serializeFloatArray(mfccStats);
 
             ProtectedTrack track = new ProtectedTrack(
                     title,
@@ -49,11 +53,12 @@ public class CatalogService {
                     audioFile.getOriginalFilename(),
                     features.bpm(),
                     serializedNotes,
-                    serializedMfcc
+                    serializedMfcc,
+                    owner
             );
             return trackRepository.save(track);
         } finally {
-            if (wav != null) wav.delete();
+            if (wav != null) Files.deleteIfExists(wav.toPath());
         }
     }
 
@@ -68,17 +73,17 @@ public class CatalogService {
             AudioFeatures suspectFeatures = extractionService.extractFeatures(wav);
 
             List<Integer> suspectIntervals = toIntervals(suspectFeatures.midiNotes());
-            float[] suspectAvgMfcc = computeAverageMfcc(suspectFeatures.mfccFrames());
+            float[] suspectMfccStats = computeMfccStats(suspectFeatures.mfccFrames());
 
             List<CatalogMatchDto> results = new ArrayList<>();
 
             for (ProtectedTrack ref : allTracks) {
                 List<Integer> refNotes = deserializeIntList(ref.getSerializedMidiNotes());
                 List<Integer> refIntervals = toIntervals(refNotes);
-                float[] refAvgMfcc = deserializeFloatArray(ref.getSerializedAvgMfcc());
+                float[] refMfccStats = deserializeFloatArray(ref.getSerializedAvgMfcc());
 
                 double melodySim = calculateDtwSimilarity(refIntervals, suspectIntervals);
-                double timbreSim = Math.max(0.0, cosineSimilarity(refAvgMfcc, suspectAvgMfcc) * 100.0);
+                double timbreSim = Math.max(0.0, cosineSimilarity(refMfccStats, suspectMfccStats) * 100.0);
                 double riskScore = round((melodySim * 0.6) + (timbreSim * 0.4));
 
                 String verdict = classifyCatalogMatch(melodySim, timbreSim);
@@ -94,13 +99,12 @@ public class CatalogService {
                 ));
             }
 
-            // Rank highest risk matches first and return Top 5
             return results.stream()
                     .sorted(Comparator.comparingDouble(CatalogMatchDto::overallRiskScore).reversed())
                     .limit(5)
                     .toList();
         } finally {
-            if (wav != null) wav.delete();
+            if (wav != null) Files.deleteIfExists(wav.toPath());
         }
     }
 
@@ -108,17 +112,45 @@ public class CatalogService {
         return trackRepository.findAllByOrderByRegisteredAtDesc();
     }
 
-    // --- Helper Methods ---
+    public List<ProtectedTrack> getUserProtectedTracks(AppUser owner) {
+        return trackRepository.findByOwnerOrderByRegisteredAtDesc(owner);
+    }
 
-    private float[] computeAverageMfcc(List<float[]> frames) {
-        if (frames.isEmpty()) return new float[13];
-        int dims = frames.get(0).length;
-        float[] avg = new float[dims];
-        for (float[] frame : frames) {
-            for (int d = 0; d < dims; d++) avg[d] += frame[d];
+    public void deleteTrack(Long trackId, AppUser currentUser) {
+        ProtectedTrack track = trackRepository.findById(trackId)
+                .orElseThrow(() -> new IllegalArgumentException("Protected track not found."));
+
+        boolean isOwner = track.getOwner() != null && track.getOwner().getId().equals(currentUser.getId());
+        boolean isAdmin = currentUser.getRole() == Role.ADMIN;
+
+        if (!isOwner && !isAdmin) {
+            throw new AccessDeniedException("You can only delete tracks registered to your own vault.");
         }
-        for (int d = 0; d < dims; d++) avg[d] /= frames.size();
-        return avg;
+        trackRepository.delete(track);
+    }
+
+    // --- Shared 24-Dim MFCC Stats (12 Means + 12 StdDevs of MFCC[1..12]) ---
+
+    private float[] computeMfccStats(List<float[]> frames) {
+        int bands = 12;
+        float[] features = new float[bands * 2];
+        if (frames.isEmpty()) return features;
+
+        for (float[] frame : frames) {
+            for (int b = 0; b < bands; b++) features[b] += frame[b + 1];
+        }
+        for (int b = 0; b < bands; b++) features[b] /= frames.size();
+
+        for (float[] frame : frames) {
+            for (int b = 0; b < bands; b++) {
+                float diff = frame[b + 1] - features[b];
+                features[bands + b] += diff * diff;
+            }
+        }
+        for (int b = 0; b < bands; b++) {
+            features[bands + b] = (float) Math.sqrt(features[bands + b] / frames.size());
+        }
+        return features;
     }
 
     private String serializeFloatArray(float[] arr) {
@@ -131,7 +163,7 @@ public class CatalogService {
     }
 
     private float[] deserializeFloatArray(String str) {
-        if (str == null || str.isBlank()) return new float[13];
+        if (str == null || str.isBlank()) return new float[24];
         String[] parts = str.split(",");
         float[] arr = new float[parts.length];
         for (int i = 0; i < parts.length; i++) arr[i] = Float.parseFloat(parts[i]);
@@ -153,30 +185,37 @@ public class CatalogService {
         return intervals;
     }
 
+    // Space-optimized O(m) Rolling-Row Dynamic Time Warping
     private double calculateDtwSimilarity(List<Integer> seq1, List<Integer> seq2) {
         if (seq1.isEmpty() || seq2.isEmpty()) return 0.0;
         int n = Math.min(seq1.size(), 500);
         int m = Math.min(seq2.size(), 500);
 
-        double[][] dtw = new double[n + 1][m + 1];
-        for (int i = 0; i <= n; i++) dtw[i][0] = Double.POSITIVE_INFINITY;
-        for (int j = 0; j <= m; j++) dtw[0][j] = Double.POSITIVE_INFINITY;
-        dtw[0][0] = 0;
+        double[] prev = new double[m + 1];
+        double[] curr = new double[m + 1];
+        Arrays.fill(prev, Double.POSITIVE_INFINITY);
+        prev[0] = 0.0;
 
         for (int i = 1; i <= n; i++) {
+            curr[0] = Double.POSITIVE_INFINITY;
+            int val1 = seq1.get(i - 1);
             for (int j = 1; j <= m; j++) {
-                double cost = Math.abs(seq1.get(i - 1) - seq2.get(j - 1));
-                dtw[i][j] = cost + Math.min(dtw[i - 1][j], Math.min(dtw[i][j - 1], dtw[i - 1][j - 1]));
+                double cost = Math.abs(val1 - seq2.get(j - 1));
+                curr[j] = cost + Math.min(prev[j], Math.min(curr[j - 1], prev[j - 1]));
             }
+            double[] temp = prev;
+            prev = curr;
+            curr = temp;
         }
-        double normalizedDistance = dtw[n][m] / (n + m);
+
+        double normalizedDistance = prev[m] / (n + m);
         return Math.max(0.0, 100.0 - (normalizedDistance * 15.0));
     }
 
     private double cosineSimilarity(float[] vecA, float[] vecB) {
         double dot = 0.0, normA = 0.0, normB = 0.0;
-        // Start at index 1 to drop MFCC[0] (loudness/volume energy bias)
-        for (int i = 1; i < Math.min(vecA.length, vecB.length); i++) {
+        int len = Math.min(vecA.length, vecB.length);
+        for (int i = 0; i < len; i++) {
             dot += vecA[i] * vecB[i];
             normA += vecA[i] * vecA[i];
             normB += vecB[i] * vecB[i];
@@ -185,11 +224,11 @@ public class CatalogService {
     }
 
     private String classifyCatalogMatch(double melody, double timbre) {
-        if (melody >= 85.0 && timbre >= 85.0) return "DIRECT_COPY";
-        if (melody >= 80.0 && timbre < 45.0) return "MELODIC_PLAGIARISM";
+        if (melody >= 85.0 && timbre >= 85.0) return "HIGH_ACOUSTIC_SIMILARITY";
+        if (melody >= 80.0 && timbre < 45.0) return "HIGH_MELODIC_SIMILARITY";
         if (timbre >= 85.0) return "TIMBRE_OR_SAMPLE_MATCH";
         if (melody >= 60.0 || timbre >= 60.0) return "MODERATE_SIMILARITY";
-        return "NO_MATCH";
+        return "NO_SIGNIFICANT_SIMILARITY";
     }
 
     private double round(double val) {

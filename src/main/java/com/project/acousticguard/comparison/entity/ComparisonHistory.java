@@ -1,5 +1,7 @@
 package com.project.acousticguard.comparison.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.project.acousticguard.auth.entity.AppUser;
 import jakarta.persistence.*;
 import java.time.LocalDateTime;
 
@@ -25,6 +27,11 @@ public class ComparisonHistory {
     @Column(columnDefinition = "TEXT")
     private String aiSummary;
 
+    @JsonIgnore
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "owner_id")
+    private AppUser owner;
+
     private LocalDateTime comparedAt;
 
     public ComparisonHistory() {}
@@ -33,7 +40,7 @@ public class ComparisonHistory {
                              double melodySimilarityPercent, double timbreSimilarityPercent,
                              double originalBpm, double suspectBpm,
                              String verdict, int matchedSegmentsCount,
-                             String aiSummary) {
+                             String aiSummary, AppUser owner) {
         this.originalFileName = originalFileName;
         this.suspectFileName = suspectFileName;
         this.melodySimilarityPercent = melodySimilarityPercent;
@@ -43,6 +50,7 @@ public class ComparisonHistory {
         this.verdict = verdict;
         this.matchedSegmentsCount = matchedSegmentsCount;
         this.aiSummary = aiSummary;
+        this.owner = owner;
         this.comparedAt = LocalDateTime.now();
     }
 
@@ -57,5 +65,6 @@ public class ComparisonHistory {
     public String getVerdict() { return verdict; }
     public int getMatchedSegmentsCount() { return matchedSegmentsCount; }
     public String getAiSummary() { return aiSummary; }
+    public AppUser getOwner() { return owner; }
     public LocalDateTime getComparedAt() { return comparedAt; }
 }

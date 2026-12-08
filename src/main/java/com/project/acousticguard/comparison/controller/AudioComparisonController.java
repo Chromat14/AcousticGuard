@@ -4,6 +4,7 @@ import com.project.acousticguard.audio.dto.AudioFeatures;
 import com.project.acousticguard.audio.service.AudioPreprocessingService;
 import com.project.acousticguard.audio.service.FeatureExtractionService;
 import com.project.acousticguard.audio.service.YoutubeAudioService;
+import com.project.acousticguard.auth.entity.AppUser;
 import com.project.acousticguard.comparison.dto.ComparisonReport;
 import com.project.acousticguard.comparison.entity.ComparisonHistory;
 import com.project.acousticguard.comparison.repository.ComparisonHistoryRepository;
@@ -11,6 +12,7 @@ import com.project.acousticguard.comparison.service.AiExplanationService;
 import com.project.acousticguard.comparison.service.SimilarityEngineService;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -49,7 +51,8 @@ public class AudioComparisonController {
             @RequestPart(value = "original", required = false) MultipartFile originalFile,
             @RequestPart(value = "suspect", required = false) MultipartFile suspectFile,
             @RequestParam(value = "originalUrl", required = false) String originalUrl,
-            @RequestParam(value = "suspectUrl", required = false) String suspectUrl) throws Exception {
+            @RequestParam(value = "suspectUrl", required = false) String suspectUrl,
+            @AuthenticationPrincipal AppUser currentUser) throws Exception {
 
         File origWav = null;
         File suspectWav = null;
@@ -90,20 +93,25 @@ public class AudioComparisonController {
                     rawReport.matchedSegments().size()
             );
 
-            ComparisonHistory saved = historyRepository.save(new ComparisonHistory(
-                    origName,
-                    suspectName,
-                    rawReport.melodySimilarityPercent(),
-                    rawReport.timbreSimilarityPercent(),
-                    rawReport.originalBpm(),
-                    rawReport.suspectBpm(),
-                    rawReport.verdict(),
-                    rawReport.matchedSegments().size(),
-                    summary
-            ));
+            Long reportId = null;
+            if (currentUser != null) {
+                ComparisonHistory saved = historyRepository.save(new ComparisonHistory(
+                        origName,
+                        suspectName,
+                        rawReport.melodySimilarityPercent(),
+                        rawReport.timbreSimilarityPercent(),
+                        rawReport.originalBpm(),
+                        rawReport.suspectBpm(),
+                        rawReport.verdict(),
+                        rawReport.matchedSegments().size(),
+                        summary,
+                        currentUser
+                ));
+                reportId = saved.getId();
+            }
 
             ComparisonReport finalReport = new ComparisonReport(
-                    saved.getId(),
+                    reportId,
                     rawReport.melodySimilarityPercent(),
                     rawReport.timbreSimilarityPercent(),
                     rawReport.originalBpm(),
@@ -125,8 +133,8 @@ public class AudioComparisonController {
     }
 
     @GetMapping("/history")
-    public ResponseEntity<List<ComparisonHistory>> getHistory() {
-        return ResponseEntity.ok(historyRepository.findAllByOrderByComparedAtDesc());
+    public ResponseEntity<List<ComparisonHistory>> getHistory(@AuthenticationPrincipal AppUser currentUser) {
+        return ResponseEntity.ok(historyRepository.findByOwnerOrderByComparedAtDesc(currentUser));
     }
 
     private String extractVideoId(String url) {

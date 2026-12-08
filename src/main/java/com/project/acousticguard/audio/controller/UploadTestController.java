@@ -8,8 +8,10 @@ import com.project.acousticguard.audio.service.AudioPreprocessingService;
 import com.project.acousticguard.audio.service.FeatureExtractionService;
 import com.project.acousticguard.audio.service.FileStorageService;
 import com.project.acousticguard.audio.service.YoutubeAudioService;
+import com.project.acousticguard.auth.entity.AppUser;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -65,7 +67,8 @@ public class UploadTestController {
     @PostMapping(value = "/analyze", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<SingleTrackAnalysisDto> analyzeSingleTrack(
             @RequestPart(value = "file", required = false) MultipartFile file,
-            @RequestParam(value = "url", required = false) String youtubeUrl) throws Exception {
+            @RequestParam(value = "url", required = false) String youtubeUrl,
+            @AuthenticationPrincipal AppUser currentUser) throws Exception {
 
         File wav = null;
         try {
@@ -89,14 +92,17 @@ public class UploadTestController {
                 chromaMap.put(notes[i], Math.round(chroma[i] * 1000.0) / 10.0);
             }
 
-            // Persist single-track analysis to PostgreSQL
-            singleHistoryRepository.save(new SingleTrackHistory(
-                    trackName,
-                    features.detectedKey(),
-                    features.bpm(),
-                    features.midiNotes().size(),
-                    String.join(", ", features.noteNamesPreview())
-            ));
+            // Persist single-track analysis only for authenticated users
+            if (currentUser != null) {
+                singleHistoryRepository.save(new SingleTrackHistory(
+                        trackName,
+                        features.detectedKey(),
+                        features.bpm(),
+                        features.midiNotes().size(),
+                        String.join(", ", features.noteNamesPreview()),
+                        currentUser
+                ));
+            }
 
             return ResponseEntity.ok(new SingleTrackAnalysisDto(
                     trackName,
@@ -112,8 +118,9 @@ public class UploadTestController {
     }
 
     @GetMapping("/analyze/history")
-    public ResponseEntity<List<SingleTrackHistory>> getSingleAnalysisHistory() {
-        return ResponseEntity.ok(singleHistoryRepository.findAllByOrderByAnalyzedAtDesc());
+    public ResponseEntity<List<SingleTrackHistory>> getSingleAnalysisHistory(
+            @AuthenticationPrincipal AppUser currentUser) {
+        return ResponseEntity.ok(singleHistoryRepository.findByOwnerOrderByAnalyzedAtDesc(currentUser));
     }
 
     private String extractVideoId(String url) {

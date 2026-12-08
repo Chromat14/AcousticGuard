@@ -2,9 +2,11 @@ package com.project.acousticguard.comparison.service;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
@@ -16,7 +18,15 @@ public class AiExplanationService {
 
     public AiExplanationService(@Value("${gemini.api.key:}") String apiKey) {
         this.apiKey = apiKey;
-        this.restClient = RestClient.create("https://googleapis.com");
+
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(Duration.ofSeconds(5));
+        requestFactory.setReadTimeout(Duration.ofSeconds(12));
+
+        this.restClient = RestClient.builder()
+                .baseUrl("https://googleapis.com")
+                .requestFactory(requestFactory)
+                .build();
     }
 
     public String generateSummary(double melodyScore, double timbreScore,
@@ -27,8 +37,11 @@ public class AiExplanationService {
         }
 
         String prompt = String.format(
-                "You are a forensic musicologist. Summarize this audio comparison in 2-3 clear, objective sentences for a copyright report. " +
-                        "Metrics: Verdict=%s, Melody Similarity (DTW)=%.1f%%, Timbre Similarity (MFCC)=%.1f%%, Original BPM=%.0f, Suspect BPM=%.0f, Matched 5s Segments=%d.",
+                "You are an objective music information retrieval analyst. Summarize these computed acoustic similarity metrics " +
+                        "in 2-3 clear, neutral sentences for a technical audio report. Explain what the numbers indicate about melody, " +
+                        "timbre, and tempo, without making legal copyright or plagiarism rulings. " +
+                        "Metrics: Classification=%s, Melody-Harmony Alignment=%.1f%%, Timbre Similarity (MFCC)=%.1f%%, " +
+                        "Original BPM=%.0f, Suspect BPM=%.0f, Matched 5s Segments=%d.",
                 verdict, melodyScore, timbreScore, origBpm, suspectBpm, matchedSegmentsCount
         );
 
@@ -38,17 +51,25 @@ public class AiExplanationService {
 
         try {
             Map<?, ?> response = restClient.post()
-                    .uri("/v1beta/models/gemini-2.5-flash:generateContent?key=" + apiKey)
+                    .uri("/v1beta/models/gemini-2.5-flash:generateContent")
+                    .header("x-goog-api-key", apiKey)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(requestBody)
                     .retrieve()
                     .body(Map.class);
 
-            List<?> candidates = (List<?>) response.get("candidates");
-            Map<?, ?> firstCandidate = (Map<?, ?>) candidates.get(0);
-            Map<?, ?> content = (Map<?, ?>) firstCandidate.get("content");
-            List<?> parts = (List<?>) content.get("parts");
-            Map<?, ?> firstPart = (Map<?, ?>) parts.get(0);
+            if (response == null || !(response.get("candidates") instanceof List<?> candidates) || candidates.isEmpty()) {
+                return buildFallbackSummary(melodyScore, timbreScore, origBpm, suspectBpm, verdict);
+            }
+            if (!(candidates.get(0) instanceof Map<?, ?> firstCandidate)
+                    || !(firstCandidate.get("content") instanceof Map<?, ?> content)
+                    || !(content.get("parts") instanceof List<?> parts)
+                    || parts.isEmpty()
+                    || !(parts.get(0) instanceof Map<?, ?> firstPart)
+                    || firstPart.get("text") == null) {
+                return buildFallbackSummary(melodyScore, timbreScore, origBpm, suspectBpm, verdict);
+            }
+
             return firstPart.get("text").toString().trim();
         } catch (Exception e) {
             return buildFallbackSummary(melodyScore, timbreScore, origBpm, suspectBpm, verdict);
@@ -57,7 +78,7 @@ public class AiExplanationService {
 
     private String buildFallbackSummary(double melody, double timbre, double origBpm, double suspectBpm, String verdict) {
         return String.format(
-                "Acoustic analysis classified this pair as %s with %.1f%% melodic alignment and %.1f%% timbral similarity (%.0f BPM vs %.0f BPM).",
+                "Acoustic analysis classified this pair as %s with %.1f%% melodic-harmonic alignment and %.1f%% timbral similarity (%.0f BPM vs %.0f BPM). Note: These heuristic measurements indicate acoustic similarity for technical review and do not constitute a legal determination.",
                 verdict.replace("_", " "), melody, timbre, origBpm, suspectBpm
         );
     }
